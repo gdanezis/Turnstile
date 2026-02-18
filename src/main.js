@@ -246,17 +246,75 @@ async function handleConnectWallet() {
             return;
         }
 
-        const wallet = suiWallets[0];
+        if (suiWallets.length === 1) {
+            // Only one wallet — connect directly
+            const wallet = suiWallets[0];
+            showInfo(`Connecting to ${wallet.name}...`);
+            const account = await connectWallet(wallet);
+            onWalletConnected(account);
+            showSuccess(`Connected to ${wallet.name}`);
+            return;
+        }
 
-        showInfo(`Connecting to ${wallet.name}...`);
-        const account = await connectWallet(wallet);
-
-        onWalletConnected(account);
-        showSuccess(`Connected to ${wallet.name}`);
+        // Multiple wallets — show selection modal
+        showWalletModal(suiWallets);
     } catch (error) {
         console.error('Failed to connect wallet:', error);
         showError('Failed to connect wallet: ' + (error.message || 'Unknown error'));
     }
+}
+
+/**
+ * Show wallet selection modal
+ */
+function showWalletModal(wallets) {
+    const modal = document.getElementById('walletModal');
+    const walletList = document.getElementById('walletList');
+    const closeBtn = document.getElementById('walletModalCloseBtn');
+
+    // Populate wallet options
+    walletList.innerHTML = '';
+    for (const wallet of wallets) {
+        const btn = document.createElement('button');
+        btn.className = 'wallet-option';
+
+        const icon = wallet.icon;
+        btn.innerHTML = `
+            ${icon ? `<img class="wallet-option-icon" src="${icon}" alt="${wallet.name}">` : ''}
+            <span class="wallet-option-name">${wallet.name}</span>
+        `;
+
+        btn.addEventListener('click', async () => {
+            hideWalletModal();
+            try {
+                showInfo(`Connecting to ${wallet.name}...`);
+                const account = await connectWallet(wallet);
+                onWalletConnected(account);
+                showSuccess(`Connected to ${wallet.name}`);
+            } catch (error) {
+                console.error('Failed to connect wallet:', error);
+                showError('Failed to connect wallet: ' + (error.message || 'Unknown error'));
+            }
+        });
+
+        walletList.appendChild(btn);
+    }
+
+    // Show modal
+    modal.style.display = 'flex';
+
+    // Close handlers
+    closeBtn.onclick = hideWalletModal;
+    modal.addEventListener('click', (e) => {
+        if (e.target === modal) hideWalletModal();
+    });
+}
+
+/**
+ * Hide wallet selection modal
+ */
+function hideWalletModal() {
+    document.getElementById('walletModal').style.display = 'none';
 }
 
 /**
