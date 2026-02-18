@@ -30,9 +30,17 @@
             </nav>
             <div class="wallet-section">
                 <button id="connectWalletBtn" class="btn btn-primary">Connect Wallet</button>
-                <div id="walletInfo" class="wallet-info" style="display: none;">
-                    <span id="walletAddress" class="wallet-address"></span>
-                    <button id="disconnectBtn" class="btn btn-secondary btn-sm">Disconnect</button>
+                <div id="walletConnected" class="wallet-connected" style="display: none;">
+                    <button id="walletAddressBtn" class="wallet-address-btn"></button>
+                    <div id="walletDropdown" class="wallet-dropdown" style="display: none;">
+                        <div class="wallet-dropdown-address">
+                            <code id="walletFullAddress"></code>
+                        </div>
+                        <div class="wallet-dropdown-actions">
+                            <button id="copyAddressBtn" class="btn btn-secondary btn-sm">Copy Address</button>
+                            <button id="dropdownDisconnectBtn" class="btn btn-secondary btn-sm">Disconnect</button>
+                        </div>
+                    </div>
                 </div>
             </div>
         </header>

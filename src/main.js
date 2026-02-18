@@ -9,7 +9,9 @@ import {
     disconnectWallet,
     isWalletConnected,
     getCurrentAddress,
-    autoConnect
+    autoConnect,
+    setAccountPicker,
+    onAccountChange,
 } from './utils/wallet.js';
 import {
     showSuccess,
@@ -86,6 +88,18 @@ async function init() {
     // Set up copyable ID click handlers
     initCopyableClickHandler();
 
+    // Register the account picker for multi-account wallets
+    setAccountPicker(showAccountPicker);
+
+    // Subscribe to account changes (wallet extension switches, visibility polling)
+    onAccountChange((account) => {
+        if (account) {
+            onWalletConnected(account);
+        } else {
+            onWalletDisconnected();
+        }
+    });
+
     // Set up event listeners
     setupEventListeners();
 
@@ -95,9 +109,9 @@ async function init() {
     // Listen for hash changes
     window.addEventListener('hashchange', handleHashChange);
 
-    // Try to auto-connect wallet (pass callback for late-registering wallets)
+    // Try to auto-connect wallet
     try {
-        const account = await autoConnect(onWalletConnected);
+        const account = await autoConnect();
         if (account) {
             onWalletConnected(account);
         }
@@ -212,7 +226,31 @@ function setupEventListeners() {
 
     // Wallet connection
     document.getElementById('connectWalletBtn').addEventListener('click', handleConnectWallet);
-    document.getElementById('disconnectBtn').addEventListener('click', handleDisconnectWallet);
+    document.getElementById('dropdownDisconnectBtn').addEventListener('click', handleDisconnectWallet);
+
+    // Wallet address dropdown toggle
+    document.getElementById('walletAddressBtn').addEventListener('click', (e) => {
+        e.stopPropagation();
+        const dropdown = document.getElementById('walletDropdown');
+        dropdown.style.display = dropdown.style.display === 'none' ? 'block' : 'none';
+    });
+
+    // Copy full address from dropdown
+    document.getElementById('copyAddressBtn').addEventListener('click', () => {
+        const address = document.getElementById('walletAddressBtn').dataset.fullAddress;
+        if (address) {
+            copyToClipboard(address);
+            showSuccess('Address copied');
+        }
+    });
+
+    // Close wallet dropdown on outside click
+    document.addEventListener('click', (e) => {
+        const connected = document.getElementById('walletConnected');
+        if (connected && !connected.contains(e.target)) {
+            document.getElementById('walletDropdown').style.display = 'none';
+        }
+    });
 
     // Access tab - Walrus
     document.getElementById('walrusObjectIdInput').addEventListener('input', updateFetchBlobButton);
@@ -231,25 +269,28 @@ function setupEventListeners() {
 }
 
 /**
- * Handle wallet connection
+ * Handle wallet connection — shows wallet picker if multiple wallets installed
  */
 async function handleConnectWallet() {
     try {
-        const allWallets = getAvailableWallets();
-
-        const suiWallets = allWallets.filter(wallet =>
-            wallet.features['sui:signAndExecuteTransactionBlock'] !== undefined
-        );
+        const suiWallets = getAvailableWallets();
 
         if (suiWallets.length === 0) {
             showError('No Sui wallets found. Please install a Sui wallet extension.');
             return;
         }
 
-        const wallet = suiWallets[0];
+        let wallet;
+        if (suiWallets.length === 1) {
+            wallet = suiWallets[0];
+        } else {
+            wallet = await showWalletPicker(suiWallets);
+            if (!wallet) return; // user cancelled
+        }
 
         showInfo(`Connecting to ${wallet.name}...`);
         const account = await connectWallet(wallet);
+        if (!account) return; // user cancelled account picker
 
         onWalletConnected(account);
         showSuccess(`Connected to ${wallet.name}`);
@@ -269,7 +310,7 @@ async function handleDisconnectWallet() {
 }
 
 /**
- * When wallet is connected
+ * When wallet is connected — update UI, load user data
  */
 function onWalletConnected(account) {
     if (!account || !account.address) {
@@ -280,10 +321,20 @@ function onWalletConnected(account) {
 
     const address = account.address;
 
-    // Update header UI
+    // Update header UI: hide connect button, show address button
     document.getElementById('connectWalletBtn').style.display = 'none';
-    document.getElementById('walletInfo').style.display = 'flex';
-    document.getElementById('walletAddress').innerHTML = copyableId(address);
+    const connectedDiv = document.getElementById('walletConnected');
+    connectedDiv.style.display = 'block';
+
+    const addrBtn = document.getElementById('walletAddressBtn');
+    addrBtn.textContent = truncateAddress(address);
+    addrBtn.dataset.fullAddress = address;
+
+    // Ensure dropdown is closed on reconnect
+    document.getElementById('walletDropdown').style.display = 'none';
+    document.getElementById('walletFullAddress').textContent = address;
+
+    // Set beneficiary address for channel creation
     document.getElementById('beneficiaryAddress').value = address;
 
     // Enable buttons
@@ -303,13 +354,13 @@ function onWalletConnected(account) {
 }
 
 /**
- * When wallet is disconnected
+ * When wallet is disconnected — reset UI
  */
 function onWalletDisconnected() {
     // Update header UI
     document.getElementById('connectWalletBtn').style.display = 'block';
-    document.getElementById('walletInfo').style.display = 'none';
-    document.getElementById('walletAddress').textContent = '';
+    document.getElementById('walletConnected').style.display = 'none';
+    document.getElementById('walletDropdown').style.display = 'none';
     document.getElementById('beneficiaryAddress').value = '';
 
     // Disable buttons
@@ -324,6 +375,116 @@ function onWalletDisconnected() {
     // Show empty messages
     document.getElementById('noStationsMessage').style.display = 'block';
     document.getElementById('noCapabilitiesMessage').style.display = 'block';
+}
+
+// ==================== Picker Modals ====================
+
+/**
+ * Show a wallet picker modal. Returns the selected wallet or null if cancelled.
+ */
+function showWalletPicker(wallets) {
+    return new Promise((resolve) => {
+        const overlay = document.createElement('div');
+        overlay.className = 'picker-overlay';
+
+        const modal = document.createElement('div');
+        modal.className = 'picker-modal';
+
+        const title = document.createElement('h3');
+        title.textContent = 'Select Wallet';
+        modal.appendChild(title);
+
+        const list = document.createElement('div');
+        list.className = 'picker-list';
+
+        for (const wallet of wallets) {
+            const item = document.createElement('button');
+            item.className = 'picker-item';
+
+            if (wallet.icon) {
+                const icon = document.createElement('img');
+                icon.src = wallet.icon;
+                icon.alt = wallet.name;
+                icon.className = 'picker-item-icon';
+                icon.onerror = () => { icon.style.display = 'none'; };
+                item.appendChild(icon);
+            }
+
+            const name = document.createElement('span');
+            name.textContent = wallet.name;
+            item.appendChild(name);
+
+            item.addEventListener('click', () => { cleanup(); resolve(wallet); });
+            list.appendChild(item);
+        }
+        modal.appendChild(list);
+
+        const cancelBtn = document.createElement('button');
+        cancelBtn.className = 'btn btn-secondary btn-sm';
+        cancelBtn.textContent = 'Cancel';
+        cancelBtn.style.marginTop = '12px';
+        cancelBtn.addEventListener('click', () => { cleanup(); resolve(null); });
+        modal.appendChild(cancelBtn);
+
+        overlay.appendChild(modal);
+        overlay.addEventListener('click', (e) => {
+            if (e.target === overlay) { cleanup(); resolve(null); }
+        });
+
+        function cleanup() { overlay.remove(); }
+        document.body.appendChild(overlay);
+    });
+}
+
+/**
+ * Show an account picker modal. Returns the selected account or null if cancelled.
+ */
+function showAccountPicker(accounts) {
+    return new Promise((resolve) => {
+        const overlay = document.createElement('div');
+        overlay.className = 'picker-overlay';
+
+        const modal = document.createElement('div');
+        modal.className = 'picker-modal';
+
+        const title = document.createElement('h3');
+        title.textContent = 'Select Account';
+        modal.appendChild(title);
+
+        const list = document.createElement('div');
+        list.className = 'picker-list';
+
+        for (const account of accounts) {
+            const item = document.createElement('button');
+            item.className = 'picker-item';
+
+            const addr = document.createElement('span');
+            addr.className = 'picker-item-address';
+            addr.textContent = account.label
+                ? `${account.label} (${truncateAddress(account.address)})`
+                : account.address;
+            item.appendChild(addr);
+
+            item.addEventListener('click', () => { cleanup(); resolve(account); });
+            list.appendChild(item);
+        }
+        modal.appendChild(list);
+
+        const cancelBtn = document.createElement('button');
+        cancelBtn.className = 'btn btn-secondary btn-sm';
+        cancelBtn.textContent = 'Cancel';
+        cancelBtn.style.marginTop = '12px';
+        cancelBtn.addEventListener('click', () => { cleanup(); resolve(null); });
+        modal.appendChild(cancelBtn);
+
+        overlay.appendChild(modal);
+        overlay.addEventListener('click', (e) => {
+            if (e.target === overlay) { cleanup(); resolve(null); }
+        });
+
+        function cleanup() { overlay.remove(); }
+        document.body.appendChild(overlay);
+    });
 }
 
 /**
